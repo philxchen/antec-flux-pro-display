@@ -1,0 +1,9 @@
+bin/
+obj/
+*.log
+*.old
+.vs/
+.vscode/
+*.user
+*.suo
+TestResults/

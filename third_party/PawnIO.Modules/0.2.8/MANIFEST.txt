@@ -1,0 +1,8 @@
+Source: https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.8
+Asset: release_0_2_8.zip
+Release asset SHA-256: DEF304DF8691CD2D2B700068BCBE8454AD97064E6621C71420C128D368D83FB7
+
+Vendored file: AMDFamily17.bin
+AMDFamily17.bin SHA-256: 099DC01D6DB97EA997FEC4A461E191CC64B9D7CE47C9D2153C451C56C2ADCF50
+
+Only AMDFamily17.bin is embedded in the app. COPYING is the upstream LGPL license text from the release asset.
