@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -24,9 +25,12 @@ internal sealed class PawnIoCpuTemperatureReader : ITemperatureReader
     private const uint F17H_M01H_THM_TCON_CUR_TMP = 0x00059800;
     private const uint F17H_TEMP_RANGE_SEL_MASK = 0x00080000;
     private const uint F17H_TEMP_TJ_SEL_MASK = 0x00030000;
+    private const string ReadSmnFunctionName = "ioctl_read_smn";
 
     private readonly Logger _log;
     private readonly Mutex? _pciMutex;
+    private readonly byte[] _readSmnRequest;
+    private readonly byte[] _executeResponse = new byte[sizeof(ulong)];
     private SafeFileHandle? _handle;
     private bool _warnedReadFailure;
 
@@ -35,6 +39,7 @@ internal sealed class PawnIoCpuTemperatureReader : ITemperatureReader
         _log = log;
         _handle = handle;
         _pciMutex = pciMutex;
+        _readSmnRequest = CreateReadSmnRequest();
     }
 
     public static ITemperatureReader CreateOrNull(Logger log)
@@ -104,7 +109,7 @@ internal sealed class PawnIoCpuTemperatureReader : ITemperatureReader
                 }
             }
 
-            if (!Execute("ioctl_read_smn", [F17H_M01H_THM_TCON_CUR_TMP], out ulong rawValue, out int error))
+            if (!ReadSmnRegister(out ulong rawValue, out int error))
             {
                 WarnReadFailure($"PawnIO ioctl_read_smn failed. Win32 error {error}.");
                 return null;
@@ -140,26 +145,29 @@ internal sealed class PawnIoCpuTemperatureReader : ITemperatureReader
         }
     }
 
-    private bool Execute(string functionName, ulong[] input, out ulong value, out int error)
+    private bool ReadSmnRegister(out ulong value, out int error)
     {
-        byte[] request = new byte[FunctionNameLength + input.Length * sizeof(ulong)];
-        Encoding.ASCII.GetBytes(functionName, request);
-        Buffer.BlockCopy(input, 0, request, FunctionNameLength, input.Length * sizeof(ulong));
-
-        byte[] response = new byte[sizeof(ulong)];
         bool ok = DeviceIoControl(
             _handle!,
             IoctlExecuteFunction,
-            request,
-            request.Length,
-            response,
-            response.Length,
+            _readSmnRequest,
+            _readSmnRequest.Length,
+            _executeResponse,
+            _executeResponse.Length,
             out int bytesReturned,
             IntPtr.Zero);
 
         error = ok ? 0 : Marshal.GetLastWin32Error();
-        value = ok && bytesReturned >= sizeof(ulong) ? BitConverter.ToUInt64(response, 0) : 0;
+        value = ok && bytesReturned >= sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(_executeResponse) : 0;
         return ok;
+    }
+
+    private static byte[] CreateReadSmnRequest()
+    {
+        var request = new byte[FunctionNameLength + sizeof(ulong)];
+        Encoding.ASCII.GetBytes(ReadSmnFunctionName, request);
+        BinaryPrimitives.WriteUInt64LittleEndian(request.AsSpan(FunctionNameLength), F17H_M01H_THM_TCON_CUR_TMP);
+        return request;
     }
 
     private void WarnReadFailure(string message)

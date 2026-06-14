@@ -55,22 +55,10 @@ internal static class Program
             stopEvent.Set();
         };
 
-        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
-        {
-            try
-            {
-                using var display = new HidDisplayDevice(log);
-                display.Write(DisplayPayload.Create(0.0f, 0.0f));
-            }
-            catch
-            {
-                // Process teardown can invalidate native handles; best-effort clear only.
-            }
-        };
-
         using ITemperatureReader cpu = PawnIoCpuTemperatureReader.CreateOrNull(log);
         using ITemperatureReader gpu = NvidiaNvmlTemperatureReader.CreateOrNull(log);
         using var displayDevice = new HidDisplayDevice(log);
+        Span<byte> payload = stackalloc byte[DisplayPayload.Length];
 
         log.Info($"Starting temperature loop. Poll interval: {options.PollMilliseconds} ms.");
 
@@ -78,7 +66,7 @@ internal static class Program
         {
             float? cpuTemperature = cpu.TryReadCelsius();
             float? gpuTemperature = gpu.TryReadCelsius();
-            byte[] payload = DisplayPayload.Create(cpuTemperature, gpuTemperature);
+            DisplayPayload.Write(cpuTemperature, gpuTemperature, payload);
 
             displayDevice.Write(payload);
 
@@ -90,7 +78,8 @@ internal static class Program
         }
         while (!stopEvent.Wait(options.PollMilliseconds));
 
-        displayDevice.Write(DisplayPayload.Create(0.0f, 0.0f));
+        DisplayPayload.Write(0.0f, 0.0f, payload);
+        displayDevice.Write(payload);
         log.Info("Stopped temperature loop.");
         return 0;
     }
@@ -115,15 +104,15 @@ internal static class Program
         Console.WriteLine("  --help               Show help.");
     }
 
-    private sealed record Options
+    private sealed class Options
     {
-        public bool AttachConsole { get; private init; }
-        public bool InstallTask { get; private init; }
-        public bool UninstallTask { get; private init; }
-        public bool Once { get; private init; }
-        public bool ShowHelp { get; private init; }
-        public int PollMilliseconds { get; private init; } = DefaultPollMilliseconds;
-        public string? LogPath { get; private init; }
+        public bool AttachConsole { get; private set; }
+        public bool InstallTask { get; private set; }
+        public bool UninstallTask { get; private set; }
+        public bool Once { get; private set; }
+        public bool ShowHelp { get; private set; }
+        public int PollMilliseconds { get; private set; } = DefaultPollMilliseconds;
+        public string? LogPath { get; private set; }
 
         public static Options Parse(string[] args)
         {
@@ -135,27 +124,31 @@ internal static class Program
                 switch (arg)
                 {
                     case "--console":
-                        options = options with { AttachConsole = true };
+                        options.AttachConsole = true;
                         break;
                     case "--install-task":
-                        options = options with { InstallTask = true, AttachConsole = true };
+                        options.InstallTask = true;
+                        options.AttachConsole = true;
                         break;
                     case "--uninstall-task":
-                        options = options with { UninstallTask = true, AttachConsole = true };
+                        options.UninstallTask = true;
+                        options.AttachConsole = true;
                         break;
                     case "--once":
-                        options = options with { Once = true, AttachConsole = true };
+                        options.Once = true;
+                        options.AttachConsole = true;
                         break;
                     case "--help":
                     case "-h":
                     case "/?":
-                        options = options with { ShowHelp = true, AttachConsole = true };
+                        options.ShowHelp = true;
+                        options.AttachConsole = true;
                         break;
                     case "--poll-ms":
-                        options = options with { PollMilliseconds = ParseIntValue(args, ref i, arg, min: 250) };
+                        options.PollMilliseconds = ParseIntValue(args, ref i, arg, min: 250);
                         break;
                     case "--log":
-                        options = options with { LogPath = ParseStringValue(args, ref i, arg) };
+                        options.LogPath = ParseStringValue(args, ref i, arg);
                         break;
                     default:
                         throw new ArgumentException($"Unknown argument: {arg}");

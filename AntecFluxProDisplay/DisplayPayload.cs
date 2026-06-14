@@ -2,11 +2,19 @@ namespace AntecFluxProDisplay;
 
 internal static class DisplayPayload
 {
+    public const int Length = 12;
     private const byte UnknownDigit = 0xEE;
 
-    public static byte[] Create(float? cpuCelsius, float? gpuCelsius)
+    public static void Write(float? cpuCelsius, float? gpuCelsius, Span<byte> payload)
     {
-        var payload = new byte[12];
+        if (payload.Length < Length)
+        {
+            throw new ArgumentException($"Payload buffer must be at least {Length} bytes.", nameof(payload));
+        }
+
+        payload = payload[..Length];
+        payload.Clear();
+
         payload[0] = 0x55;
         payload[1] = 0xAA;
         payload[2] = 0x01;
@@ -26,10 +34,9 @@ internal static class DisplayPayload
         }
 
         payload[^1] = checksum;
-        return payload;
     }
 
-    private static void EncodeTemperature(float? celsius, byte[] payload, int offset)
+    private static void EncodeTemperature(float? celsius, Span<byte> payload, int offset)
     {
         if (celsius is not { } value || float.IsNaN(value) || float.IsInfinity(value))
         {
