@@ -19,6 +19,7 @@ internal sealed class HidDisplayDevice : IDisposable
 
     private readonly Logger _log;
     private SafeFileHandle? _handle;
+    private byte[]? _reportBuffer;
     private int _outputReportLength;
     private bool _warnedNotFound;
     private bool _warnedWriteFailure;
@@ -35,18 +36,22 @@ internal sealed class HidDisplayDevice : IDisposable
             return false;
         }
 
-        byte[] report = BuildReport(payload);
-        if (TryWrite(report))
+        int reportLength = PrepareReport(payload);
+        if (TryWrite(_reportBuffer!, reportLength))
         {
             _warnedWriteFailure = false;
             return true;
         }
 
         // Some HID stacks expose the raw interrupt report length instead of a HID report length.
-        if (report.Length != payload.Length && TryWrite(payload.ToArray()))
+        if (reportLength != payload.Length)
         {
-            _warnedWriteFailure = false;
-            return true;
+            payload.CopyTo(_reportBuffer!);
+            if (TryWrite(_reportBuffer!, payload.Length))
+            {
+                _warnedWriteFailure = false;
+                return true;
+            }
         }
 
         Close();
@@ -103,26 +108,38 @@ internal sealed class HidDisplayDevice : IDisposable
         return false;
     }
 
-    private byte[] BuildReport(ReadOnlySpan<byte> payload)
+    private int PrepareReport(ReadOnlySpan<byte> payload)
     {
         if (_outputReportLength <= 0 || _outputReportLength == payload.Length)
         {
-            return payload.ToArray();
+            EnsureReportBuffer(payload.Length);
+            payload.CopyTo(_reportBuffer!);
+            return payload.Length;
         }
 
-        var report = new byte[Math.Max(_outputReportLength, payload.Length + 1)];
-        payload.CopyTo(report.AsSpan(1));
-        return report;
+        int reportLength = Math.Max(_outputReportLength, payload.Length + 1);
+        EnsureReportBuffer(reportLength);
+        _reportBuffer!.AsSpan(0, reportLength).Clear();
+        payload.CopyTo(_reportBuffer.AsSpan(1));
+        return reportLength;
     }
 
-    private bool TryWrite(byte[] report)
+    private void EnsureReportBuffer(int length)
+    {
+        if (_reportBuffer is null || _reportBuffer.Length < length)
+        {
+            _reportBuffer = new byte[length];
+        }
+    }
+
+    private bool TryWrite(byte[] report, int reportLength)
     {
         if (_handle is null || _handle.IsInvalid)
         {
             return false;
         }
 
-        if (WriteFile(_handle, report, report.Length, out int bytesWritten, IntPtr.Zero) && bytesWritten == report.Length)
+        if (WriteFile(_handle, report, reportLength, out int bytesWritten, IntPtr.Zero) && bytesWritten == reportLength)
         {
             return true;
         }
