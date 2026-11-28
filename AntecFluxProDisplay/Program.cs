@@ -1,8 +1,11 @@
+using System.Diagnostics;
+
 namespace AntecFluxProDisplay;
 
 internal static class Program
 {
     private const int DefaultPollMilliseconds = 1000;
+    private const int DisplayHeartbeatSeconds = 15;
 
     public static int Main(string[] args)
     {
@@ -55,12 +58,21 @@ internal static class Program
             stopEvent.Set();
         };
 
+        int displayCleared = 0;
+
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
+            if (Interlocked.Exchange(ref displayCleared, 1) != 0)
+            {
+                return;
+            }
+
             try
             {
+                Span<byte> clearPayload = stackalloc byte[DisplayPayload.Length];
+                DisplayPayload.Write(clearPayload, 0.0f, 0.0f);
                 using var display = new HidDisplayDevice(log);
-                display.Write(DisplayPayload.Create(0.0f, 0.0f));
+                display.Write(clearPayload);
             }
             catch
             {
@@ -68,29 +80,64 @@ internal static class Program
             }
         };
 
+        if (!options.Once)
+        {
+            ProcessEfficiency.EnableBackgroundEfficiencyMode();
+        }
+
         using ITemperatureReader cpu = PawnIoCpuTemperatureReader.CreateOrNull(log);
         using ITemperatureReader gpu = NvidiaNvmlTemperatureReader.CreateOrNull(log);
         using var displayDevice = new HidDisplayDevice(log);
 
         log.Info($"Starting temperature loop. Poll interval: {options.PollMilliseconds} ms.");
 
+        Span<byte> payload = stackalloc byte[DisplayPayload.Length];
+        Span<byte> lastPayload = stackalloc byte[DisplayPayload.Length];
+        bool hasLastPayload = false;
+        long lastWriteTimestamp = 0;
+        long heartbeatTicks = Stopwatch.Frequency * DisplayHeartbeatSeconds;
+
         do
         {
             float? cpuTemperature = cpu.TryReadCelsius();
             float? gpuTemperature = gpu.TryReadCelsius();
-            byte[] payload = DisplayPayload.Create(cpuTemperature, gpuTemperature);
+            DisplayPayload.Write(payload, cpuTemperature, gpuTemperature);
 
-            displayDevice.Write(payload);
+            long now = Stopwatch.GetTimestamp();
+            bool shouldWrite = options.Once ||
+                               !hasLastPayload ||
+                               !payload.SequenceEqual(lastPayload) ||
+                               (now - lastWriteTimestamp) >= heartbeatTicks;
+
+            if (shouldWrite)
+            {
+                if (displayDevice.Write(payload))
+                {
+                    payload.CopyTo(lastPayload);
+                    hasLastPayload = true;
+                    lastWriteTimestamp = now;
+                }
+                else
+                {
+                    hasLastPayload = false;
+                }
+            }
 
             if (options.Once)
             {
+                Volatile.Write(ref displayCleared, 1);
                 log.Info($"One-shot update complete. CPU={Format(cpuTemperature)}, GPU={Format(gpuTemperature)}.");
                 return 0;
             }
         }
         while (!stopEvent.Wait(options.PollMilliseconds));
 
-        displayDevice.Write(DisplayPayload.Create(0.0f, 0.0f));
+        if (Interlocked.Exchange(ref displayCleared, 1) == 0)
+        {
+            DisplayPayload.Write(payload, 0.0f, 0.0f);
+            displayDevice.Write(payload);
+        }
+
         log.Info("Stopped temperature loop.");
         return 0;
     }

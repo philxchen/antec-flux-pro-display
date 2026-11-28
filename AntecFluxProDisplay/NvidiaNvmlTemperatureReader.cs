@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace AntecFluxProDisplay;
@@ -135,20 +136,25 @@ internal enum NvmlReturn
 
 internal static partial class NvmlNative
 {
-    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "nvmlInit_v2")]
-    public static extern NvmlReturn nvmlInit_v2();
+    [LibraryImport("nvml.dll", EntryPoint = "nvmlInit_v2")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial NvmlReturn nvmlInit_v2();
 
-    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "nvmlShutdown")]
-    public static extern NvmlReturn nvmlShutdown();
+    [LibraryImport("nvml.dll", EntryPoint = "nvmlShutdown")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial NvmlReturn nvmlShutdown();
 
-    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "nvmlDeviceGetCount_v2")]
-    public static extern NvmlReturn nvmlDeviceGetCount_v2(out uint deviceCount);
+    [LibraryImport("nvml.dll", EntryPoint = "nvmlDeviceGetCount_v2")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial NvmlReturn nvmlDeviceGetCount_v2(out uint deviceCount);
 
-    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "nvmlDeviceGetHandleByIndex_v2")]
-    public static extern NvmlReturn nvmlDeviceGetHandleByIndex_v2(uint index, out IntPtr device);
+    [LibraryImport("nvml.dll", EntryPoint = "nvmlDeviceGetHandleByIndex_v2")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial NvmlReturn nvmlDeviceGetHandleByIndex_v2(uint index, out IntPtr device);
 
-    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "nvmlDeviceGetTemperature")]
-    public static extern NvmlReturn nvmlDeviceGetTemperature(
+    [LibraryImport("nvml.dll", EntryPoint = "nvmlDeviceGetTemperature")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial NvmlReturn nvmlDeviceGetTemperature(
         IntPtr device,
         NvmlTemperatureSensor sensorType,
         out uint temperature);

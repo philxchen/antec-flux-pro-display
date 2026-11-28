@@ -6,14 +6,19 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <PublishSingleFile>true</PublishSingleFile>
-    <SelfContained>false</SelfContained>
+    <PublishSingleFile Condition="'$(PublishAot)' != 'true'">true</PublishSingleFile>
+    <SelfContained Condition="'$(PublishAot)' != 'true'">false</SelfContained>
+    <PublishReadyToRun Condition="'$(PublishAot)' != 'true'">true</PublishReadyToRun>
+    <OptimizationPreference Condition="'$(PublishAot)' == 'true'">Size</OptimizationPreference>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
     <AssemblyName>antec-flux-pro-display</AssemblyName>
     <RootNamespace>AntecFluxProDisplay</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="..\third_party\PawnIO.Modules\0.2.8\AMDFamily17.bin" LogicalName="PawnIO.Modules.0.2.8.AMDFamily17.bin" />
+    <EmbeddedResource Include="..\third_party\PawnIO.Modules\0.2.12\AMDFamily17.bin" LogicalName="PawnIO.Modules.0.2.12.AMDFamily17.bin" />
   </ItemGroup>
 </Project>

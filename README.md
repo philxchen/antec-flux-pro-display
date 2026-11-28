@@ -120,10 +120,10 @@ package temperature. The app opens the PawnIO kernel device directly and does
 not require `PawnIOLib.dll`.
 
 The embedded PawnIO module is vendored from `namazso/PawnIO.Modules` release
-`0.2.8`:
+`0.2.12`:
 
 ```text
-third_party\PawnIO.Modules\0.2.8\AMDFamily17.bin
+third_party\PawnIO.Modules\0.2.12\AMDFamily17.bin
 ```
 
 The app verifies the embedded module SHA-256 at startup before loading it into

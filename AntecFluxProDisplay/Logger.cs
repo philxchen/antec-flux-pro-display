@@ -1,11 +1,11 @@
-using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace AntecFluxProDisplay;
 
 internal sealed class Logger : IDisposable
 {
     private const long MaxLogBytes = 1_048_576;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly StreamWriter _writer;
 
     public string Path { get; }
@@ -78,7 +78,7 @@ internal sealed class Logger : IDisposable
     public void Dispose() => _writer.Dispose();
 }
 
-internal static class ConsoleBridge
+internal static partial class ConsoleBridge
 {
     private const int AttachParentProcess = -1;
     private static bool _attached;
@@ -103,9 +103,10 @@ internal static class ConsoleBridge
         _attached = true;
     }
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool AttachConsole(int dwProcessId);
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AttachConsole(int dwProcessId);
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern IntPtr GetConsoleWindow();
+    [LibraryImport("kernel32.dll")]
+    private static partial IntPtr GetConsoleWindow();
 }

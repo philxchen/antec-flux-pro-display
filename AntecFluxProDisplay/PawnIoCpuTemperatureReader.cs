@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -6,10 +7,10 @@ using Microsoft.Win32.SafeHandles;
 
 namespace AntecFluxProDisplay;
 
-internal sealed class PawnIoCpuTemperatureReader : ITemperatureReader
+internal sealed partial class PawnIoCpuTemperatureReader : ITemperatureReader
 {
-    private const string ModuleResourceName = "PawnIO.Modules.0.2.8.AMDFamily17.bin";
-    private const string ExpectedModuleSha256 = "099DC01D6DB97EA997FEC4A461E191CC64B9D7CE47C9D2153C451C56C2ADCF50";
+    private const string ModuleResourceName = "PawnIO.Modules.0.2.12.AMDFamily17.bin";
+    private const string ExpectedModuleSha256 = "DAE74615761B78BDF064DFB3E136252DDCC6FC727D88F14738D0E5800D427A91";
     private const string DevicePath = @"\\?\GLOBALROOT\Device\PawnIO";
     private const string PciMutexName = "Global\\Access_PCI";
     private const int GenericRead = unchecked((int)0x80000000);
@@ -25,9 +26,23 @@ internal sealed class PawnIoCpuTemperatureReader : ITemperatureReader
     private const uint F17H_TEMP_RANGE_SEL_MASK = 0x00080000;
     private const uint F17H_TEMP_TJ_SEL_MASK = 0x00030000;
 
+    private static ReadOnlySpan<byte> ExpectedModuleSha256Bytes =>
+    [
+        0xDA, 0xE7, 0x46, 0x15, 0x76, 0x1B, 0x78, 0xBD,
+        0xF0, 0x64, 0xDF, 0xB3, 0xE1, 0x36, 0x25, 0x2D,
+        0xDC, 0xC6, 0xFC, 0x72, 0x7D, 0x88, 0xF1, 0x47,
+        0x38, 0xD0, 0xE5, 0x80, 0x0D, 0x42, 0x7A, 0x91
+    ];
+
+    private static readonly byte[] ReadSmnTempRequest = CreateReadSmnRequest("ioctl_read_smn", F17H_M01H_THM_TCON_CUR_TMP);
+
+    private const int MaxTransientInvalidReadings = 2;
+
     private readonly Logger _log;
     private readonly Mutex? _pciMutex;
     private SafeFileHandle? _handle;
+    private float? _lastValidTemperature;
+    private int _consecutiveInvalidReadings;
     private bool _warnedReadFailure;
 
     private PawnIoCpuTemperatureReader(Logger log, SafeFileHandle handle, Mutex? pciMutex)
@@ -41,7 +56,7 @@ internal sealed class PawnIoCpuTemperatureReader : ITemperatureReader
     {
         try
         {
-            SafeFileHandle handle = CreateFile(
+            SafeFileHandle handle = CreateFileW(
                 DevicePath,
                 GenericRead | GenericWrite,
                 FileShareRead | FileShareWrite,
@@ -104,20 +119,37 @@ internal sealed class PawnIoCpuTemperatureReader : ITemperatureReader
                 }
             }
 
-            if (!Execute("ioctl_read_smn", [F17H_M01H_THM_TCON_CUR_TMP], out ulong rawValue, out int error))
+            if (!ExecuteReadSmnTemp(out ulong rawValue, out int error))
             {
                 WarnReadFailure($"PawnIO ioctl_read_smn failed. Win32 error {error}.");
                 return null;
             }
 
             uint rawTemperature = (uint)rawValue;
+            if (rawTemperature == 0)
+            {
+                Thread.Yield();
+                if (ExecuteReadSmnTemp(out ulong retryValue, out _))
+                {
+                    rawTemperature = (uint)retryValue;
+                }
+            }
+
             float temperature = DecodeTctlTdie(rawTemperature);
             if (temperature is <= 0.0f or > 130.0f || float.IsNaN(temperature))
             {
+                _consecutiveInvalidReadings++;
+                if (_lastValidTemperature is { } cached && _consecutiveInvalidReadings <= MaxTransientInvalidReadings)
+                {
+                    return cached;
+                }
+
                 WarnReadFailure($"PawnIO returned an implausible CPU temperature: {temperature:0.0} C, raw=0x{rawTemperature:X8}.");
                 return null;
             }
 
+            _lastValidTemperature = temperature;
+            _consecutiveInvalidReadings = 0;
             _warnedReadFailure = false;
             return temperature;
         }
@@ -140,26 +172,29 @@ internal sealed class PawnIoCpuTemperatureReader : ITemperatureReader
         }
     }
 
-    private bool Execute(string functionName, ulong[] input, out ulong value, out int error)
+    private bool ExecuteReadSmnTemp(out ulong value, out int error)
     {
-        byte[] request = new byte[FunctionNameLength + input.Length * sizeof(ulong)];
-        Encoding.ASCII.GetBytes(functionName, request);
-        Buffer.BlockCopy(input, 0, request, FunctionNameLength, input.Length * sizeof(ulong));
-
-        byte[] response = new byte[sizeof(ulong)];
         bool ok = DeviceIoControl(
             _handle!,
             IoctlExecuteFunction,
-            request,
-            request.Length,
-            response,
-            response.Length,
+            ref MemoryMarshal.GetArrayDataReference(ReadSmnTempRequest),
+            ReadSmnTempRequest.Length,
+            out ulong response,
+            sizeof(ulong),
             out int bytesReturned,
             IntPtr.Zero);
 
         error = ok ? 0 : Marshal.GetLastWin32Error();
-        value = ok && bytesReturned >= sizeof(ulong) ? BitConverter.ToUInt64(response, 0) : 0;
+        value = ok && bytesReturned >= sizeof(ulong) ? response : 0;
         return ok;
+    }
+
+    private static byte[] CreateReadSmnRequest(string functionName, ulong registerAddress)
+    {
+        byte[] request = new byte[FunctionNameLength + sizeof(ulong)];
+        Encoding.ASCII.GetBytes(functionName, request);
+        BinaryPrimitives.WriteUInt64LittleEndian(request.AsSpan(FunctionNameLength), registerAddress);
+        return request;
     }
 
     private void WarnReadFailure(string message)
@@ -189,24 +224,26 @@ internal sealed class PawnIoCpuTemperatureReader : ITemperatureReader
             throw new FileNotFoundException($"Embedded resource not found: {ModuleResourceName}");
         }
 
-        using var memory = new MemoryStream();
-        stream.CopyTo(memory);
-        byte[] module = memory.ToArray();
-        string actualHash = Convert.ToHexString(SHA256.HashData(module));
-        if (!actualHash.Equals(ExpectedModuleSha256, StringComparison.OrdinalIgnoreCase))
+        byte[] module = new byte[checked((int)stream.Length)];
+        stream.ReadExactly(module);
+
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(module, hash);
+        if (!hash.SequenceEqual(ExpectedModuleSha256Bytes))
         {
+            string actualHash = Convert.ToHexString(hash);
             throw new InvalidDataException($"PawnIO module hash mismatch. Expected {ExpectedModuleSha256}, got {actualHash}.");
         }
 
         return module;
     }
 
-    private static bool LoadModule(SafeFileHandle handle, byte[] module, out int error)
+    private static bool LoadModule(SafeFileHandle handle, ReadOnlySpan<byte> module, out int error)
     {
         bool ok = DeviceIoControl(
             handle,
             IoctlLoadBinary,
-            module,
+            ref MemoryMarshal.GetReference(module),
             module.Length,
             IntPtr.Zero,
             0,
@@ -250,8 +287,8 @@ internal sealed class PawnIoCpuTemperatureReader : ITemperatureReader
         _pciMutex?.Dispose();
     }
 
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern SafeFileHandle CreateFile(
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial SafeFileHandle CreateFileW(
         string fileName,
         int desiredAccess,
         int shareMode,
@@ -260,22 +297,24 @@ internal sealed class PawnIoCpuTemperatureReader : ITemperatureReader
         int flagsAndAttributes,
         IntPtr templateFile);
 
-    [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "DeviceIoControl")]
-    private static extern bool DeviceIoControl(
+    [LibraryImport("kernel32.dll", SetLastError = true, EntryPoint = "DeviceIoControl")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeviceIoControl(
         SafeFileHandle device,
         uint ioControlCode,
-        byte[] inBuffer,
+        ref byte inBuffer,
         int inBufferSize,
-        byte[] outBuffer,
+        out ulong outBuffer,
         int outBufferSize,
         out int bytesReturned,
         IntPtr overlapped);
 
-    [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "DeviceIoControl")]
-    private static extern bool DeviceIoControl(
+    [LibraryImport("kernel32.dll", SetLastError = true, EntryPoint = "DeviceIoControl")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeviceIoControl(
         SafeFileHandle device,
         uint ioControlCode,
-        byte[] inBuffer,
+        ref byte inBuffer,
         int inBufferSize,
         IntPtr outBuffer,
         int outBufferSize,
