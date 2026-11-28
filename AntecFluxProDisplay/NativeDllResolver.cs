@@ -19,23 +19,34 @@ internal static class NativeDllResolver
 
     private static IntPtr Resolve(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
     {
-        if (!libraryName.Equals("nvml.dll", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(libraryName, "nvml.dll", StringComparison.OrdinalIgnoreCase))
         {
             return IntPtr.Zero;
         }
 
-        string systemDirectory = Environment.SystemDirectory;
-        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string systemCandidate = Path.Combine(Environment.SystemDirectory, "nvml.dll");
+        if (TryLoadCandidate(systemCandidate, out IntPtr handle))
+        {
+            return handle;
+        }
 
-        return TryLoad(Path.Combine(systemDirectory, "nvml.dll"), out IntPtr handle) ||
-            TryLoad(Path.Combine(programFiles, "NVIDIA Corporation", "NVSMI", "nvml.dll"), out handle)
-                ? handle
-                : IntPtr.Zero;
+        string nvsmiCandidate = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "NVIDIA Corporation",
+            "NVSMI",
+            "nvml.dll");
+
+        return TryLoadCandidate(nvsmiCandidate, out handle) ? handle : IntPtr.Zero;
     }
 
-    private static bool TryLoad(string path, out IntPtr handle)
+    private static bool TryLoadCandidate(string path, out IntPtr handle)
     {
+        if (File.Exists(path) && NativeLibrary.TryLoad(path, out handle))
+        {
+            return true;
+        }
+
         handle = IntPtr.Zero;
-        return File.Exists(path) && NativeLibrary.TryLoad(path, out handle);
+        return false;
     }
 }
