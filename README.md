@@ -81,7 +81,10 @@ Install the logon task from the same elevated terminal:
 ```
 
 After logon, the app runs in the background and updates the display once per
-second by default.
+second by default. It writes to the HID display when a temperature changes,
+and sends a heartbeat write every 15 seconds while the displayed values stay
+the same. The continuous loop runs at below-normal priority with Windows
+execution-speed throttling enabled to reduce background resource use.
 
 ## Commands
 
@@ -138,6 +141,10 @@ PawnIO.
 4. Read GPU temperature from NVML using NVIDIA GPU index `0`.
 5. Encode CPU and GPU values into the display's 12-byte payload and write it to
    the HID device.
+
+The loop reads sensors at the configured polling interval, but avoids redundant
+HID writes when the encoded payload has not changed. A 15-second heartbeat keeps
+the display refreshed even when temperatures remain steady.
 
 When the continuous loop is stopped with Ctrl+C, it writes `0.0` for both
 temperatures before exiting.
